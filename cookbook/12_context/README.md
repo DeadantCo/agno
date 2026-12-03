@@ -24,6 +24,7 @@ Providers ship in this package:
 | `WebContextProvider` + `ExaMCPBackend` | Web via Exa's public MCP server (keyless / keyed) | `query_<id>` (search + fetch sub-agent) |
 | `WebContextProvider` + `ExaBackend` | Web via Exa's direct SDK | `query_<id>` (search + fetch sub-agent) |
 | `WebContextProvider` + `ParallelBackend` | Web via Parallel's direct SDK | `query_<id>` (search + fetch sub-agent) |
+| `WebContextProvider` + `AnySearchBackend` | Web via AnySearch's HTTP API (keyless free quota / keyed) | `query_<id>` (search + vertical search + fetch sub-agent) |
 | `WebContextProvider` + `ParallelMCPBackend` | Web via Parallel's public MCP server (keyless / keyed) | `query_<id>` (search + fetch sub-agent) |
 | `DatabaseContextProvider` | Any SQL database (SQLAlchemy) | `query_<id>`, `update_<id>` (separate read/write sub-agents) |
 | `SlackContextProvider` | A Slack workspace | `query_<id>`, `update_<id>` (separate read/write sub-agents; writer only gets `send_message` + the lookup tools it needs) |
@@ -52,6 +53,7 @@ All read+write providers (`WikiContextProvider`, `DatabaseContextProvider`, `Sla
 | `09_web_plus_slack.py` | Compositional: Slack topics feed per-topic web searches |
 | `10_custom_provider.py` | Subclass `ContextProvider` for your own source |
 | `11_web_parallel_mcp.py` | Web research via Parallel's public MCP endpoint (keyless; `PARALLEL_API_KEY` raises the ceiling) |
+| `26_web_anysearch.py` | Web research via AnySearch (keyless; `ANYSEARCH_API_KEY` switches to the paid quota) |
 | `12_engineering_briefing.py` | Slack topics + codebase workspace + Parallel web into an engineering-sync briefing |
 | `13_workspace.py` | Browse a repository root via `WorkspaceContextProvider` without virtualenv / scratch noise |
 | `14_wiki_filesystem.py` | Read + write a local markdown wiki via `WikiContextProvider(backend=FileSystemBackend(...))` |

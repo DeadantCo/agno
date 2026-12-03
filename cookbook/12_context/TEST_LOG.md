@@ -273,3 +273,13 @@ Unit tests cover the provider surface and exclude behavior for
 `.context` and `.venvs`.
 
 ---
+
+### 26_web_anysearch.py
+
+**Status:** Smoke-only (no network or OPENAI_API_KEY available locally)
+
+**Description:** `WebContextProvider` over `AnySearchBackend`. Imported the cookbook to verify construction and the four backend tools.
+
+**Result:** `pytest libs/agno/tests/unit/tools/test_anysearch.py` covers the backend with `httpx.MockTransport`: tool registration, `fetch_many` / `afetch_many`, and HTTP 429 mapped to `RateLimited`. A live run against AnySearch is pending.
+
+---
