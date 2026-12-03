@@ -1,9 +1,9 @@
 """The v3.0.0 sessions migration must not hold the whole legacy table in memory.
 
 up() moves every run out of the sessions `runs` column into the runs table. The
-legacy table can be tens of GB, so the read has to stream: memory is bounded by
+legacy table can be tens of GB, so the read pages by key: memory is bounded by
 one batch of sessions, never by the table. These tests pin that on the sync and
-the async PostgreSQL adapter, and pin that streaming still copies every run.
+the async PostgreSQL adapter, and pin that paging still copies every run and commits per batch.
 
 Runs against the live pgvector container (localhost:5532) with a unique schema per
 test; skips cleanly when psycopg or the server is absent.
@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy import create_engine, event, text
 
 from agno.db.migrations.manager import MigrationManager
+from agno.db.migrations.versions.v3_0_0 import BATCH_SIZE
 
 pytest.importorskip("psycopg")
 
@@ -122,27 +123,6 @@ def _legacy_runs_kept(schema: str) -> int:
     return _scalar(f'SELECT count(*) FROM "{schema}"."{SESSIONS_TABLE}" WHERE runs IS NOT NULL')
 
 
-def _watch_open_cursors_at_insert(engine) -> list:
-    """Record how many cursors on the sessions table are open each time a run row is inserted.
-
-    pg_cursors lists the cursors of the current database session, so the probe runs on the
-    migration's own connection. A server-side cursor stays open while its rows are consumed;
-    a client-side read has already been fully buffered and left none open.
-    """
-    seen: list = []
-
-    @event.listens_for(engine, "before_cursor_execute")
-    def _probe(conn, cursor, statement, parameters, context, executemany):
-        if not statement.lstrip().upper().startswith("INSERT INTO") or "agno_runs" not in statement:
-            return
-        open_cursors = conn.exec_driver_sql(
-            f"SELECT count(*) FROM pg_cursors WHERE position('{SESSIONS_TABLE}' in statement) > 0"
-        ).scalar()
-        seen.append(open_cursors)
-
-    return seen
-
-
 # ---------------------------------------------------------------------------
 # Every run is still copied
 # ---------------------------------------------------------------------------
@@ -171,37 +151,43 @@ async def test_async_postgres_migration_copies_every_run_and_keeps_the_legacy_co
 
 
 # ---------------------------------------------------------------------------
-# The read is a server-side cursor
+# Each batch is committed on its own
 # ---------------------------------------------------------------------------
 
 
+def _count_commits(engine) -> list:
+    commits: list = []
+
+    @event.listens_for(engine, "commit")
+    def _on_commit(conn):
+        commits.append(1)
+
+    return commits
+
+
 @pytest.mark.asyncio
-async def test_postgres_migration_reads_sessions_through_a_server_side_cursor(schema):
-    """While runs are being inserted, the SELECT over the sessions table is still an open cursor."""
+async def test_postgres_migration_commits_once_per_batch(schema):
+    """A crash keeps earlier batches only if each batch is its own transaction."""
     _seed_legacy_sessions(schema, SMALL_SESSIONS)
     db = PostgresDb(db_url=DB_URL, db_schema=schema, session_table=SESSIONS_TABLE)
-    open_cursors = _watch_open_cursors_at_insert(db.db_engine)
+    commits = _count_commits(db.db_engine)
 
     await MigrationManager(db).up(table_type="sessions")
 
-    assert len(open_cursors) > 1, f"expected one insert per batch, saw {open_cursors}"
-    assert all(n >= 1 for n in open_cursors), (
-        f"the sessions SELECT was fully buffered client-side before the first insert: open cursors {open_cursors}"
-    )
+    batches = -(-SMALL_SESSIONS // BATCH_SIZE)
+    assert len(commits) >= batches, f"expected a commit per batch ({batches}), saw {len(commits)}"
 
 
 @pytest.mark.asyncio
-async def test_async_postgres_migration_reads_sessions_through_a_server_side_cursor(schema):
+async def test_async_postgres_migration_commits_once_per_batch(schema):
     _seed_legacy_sessions(schema, SMALL_SESSIONS)
     db = AsyncPostgresDb(db_url=DB_URL, db_schema=schema, session_table=SESSIONS_TABLE)
-    open_cursors = _watch_open_cursors_at_insert(db.db_engine.sync_engine)
+    commits = _count_commits(db.db_engine.sync_engine)
 
     await MigrationManager(db).up(table_type="sessions")
 
-    assert len(open_cursors) > 1, f"expected one insert per batch, saw {open_cursors}"
-    assert all(n >= 1 for n in open_cursors), (
-        f"the sessions SELECT was fully buffered client-side before the first insert: open cursors {open_cursors}"
-    )
+    batches = -(-SMALL_SESSIONS // BATCH_SIZE)
+    assert len(commits) >= batches, f"expected a commit per batch ({batches}), saw {len(commits)}"
 
 
 # ---------------------------------------------------------------------------
@@ -246,5 +232,5 @@ def test_migration_memory_does_not_grow_with_the_legacy_table(schema, mode):
     assert _runs_copied(schema) == LARGE_SESSIONS * RUNS_PER_SESSION
     assert growth < payload * MAX_GROWTH_FRACTION, (
         f"{mode} migration grew peak memory by {growth / 1e6:.0f} MB while moving "
-        f"{payload / 1e6:.0f} MB of runs; the read is buffering the table instead of streaming it"
+        f"{payload / 1e6:.0f} MB of runs; the read is buffering the table instead of paging it"
     )
