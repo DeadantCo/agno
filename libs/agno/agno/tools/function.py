@@ -23,7 +23,7 @@ from typing import (
 
 from docstring_parser import parse
 from packaging.version import Version
-from pydantic import BaseModel, Field, field_validator, validate_call
+from pydantic import BaseModel, Field, ValidationError, field_validator, validate_call
 
 from agno.exceptions import AgentRunException, RunCancelledException
 from agno.media import Audio, File, Image, Video
@@ -2718,8 +2718,7 @@ class FunctionCall(BaseModel):
         except RunCancelledException:
             raise
         except Exception as e:
-            log_warning(f"Could not run function {self.get_call_str()}: {str(e)}")
-            log_exception(e)
+            self._log_execution_failure(e)
             self.error = str(e)
             execution_result = FunctionExecutionResult(status="failure", error=str(e))
 
@@ -2730,6 +2729,18 @@ class FunctionCall(BaseModel):
             raise exception_to_raise
 
         return execution_result
+
+    def _log_execution_failure(self, e: Exception) -> None:
+        """Log a failed tool call once.
+
+        Arguments that do not match the signature are a model mistake: the error goes back
+        to the model as the tool result, so it is a warning. Any other failure is logged as an error
+        with its traceback. A ValidationError raised inside the tool body is a real failure.
+        """
+        if isinstance(e, ValidationError) and e.title == getattr(self.function.entrypoint, "__qualname__", None):
+            log_warning(f"Invalid arguments for function {self.get_call_str()}: {e}")
+        else:
+            log_exception(f"Could not run function {self.get_call_str()}: {e}")
 
     async def _handle_pre_hook_async(self):
         """Handles the async pre-hook for the function call."""
@@ -3006,8 +3017,7 @@ class FunctionCall(BaseModel):
         except RunCancelledException:
             raise
         except Exception as e:
-            log_warning(f"Could not run function {self.get_call_str()}: {str(e)}")
-            log_exception(e)
+            self._log_execution_failure(e)
             self.error = str(e)
             execution_result = FunctionExecutionResult(status="failure", error=str(e))
 

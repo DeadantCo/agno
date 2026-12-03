@@ -2,7 +2,7 @@ import json
 from typing import Any, Callable, Dict, Optional, TypeVar
 
 from agno.tools.function import Function, FunctionCall
-from agno.utils.log import log_debug, log_error
+from agno.utils.log import log_debug, log_warning
 
 T = TypeVar("T")
 
@@ -20,7 +20,7 @@ def get_function_call(
     if name in functions:
         function_to_call = functions[name]
     if function_to_call is None:
-        log_error(f"Function {name} not found")
+        log_warning(f"Function {name} not found")
         return None
 
     function_call = FunctionCall(function=function_to_call)
@@ -35,7 +35,7 @@ def get_function_call(
 
                 _arguments = ast.literal_eval(arguments)
         except Exception as e:
-            log_error(f"Unable to decode function arguments:\n{arguments}\nError: {str(e)}")
+            log_warning(f"Unable to decode function arguments:\n{arguments}\nError: {str(e)}")
             function_call.error = (
                 f"Error while decoding function arguments: {e}\n\n"
                 f"Please make sure we can json.loads() the arguments and retry."
@@ -47,7 +47,7 @@ def get_function_call(
             return function_call
 
         if not isinstance(_arguments, dict):
-            log_error(f"Function arguments are not a valid JSON object: {arguments}")
+            log_warning(f"Function arguments are not a valid JSON object: {arguments}")
             function_call.error = "Function arguments are not a valid JSON object.\n\n Please fix and retry."
             return function_call
 
@@ -69,7 +69,7 @@ def get_function_call(
 
             function_call.arguments = clean_arguments
         except Exception as e:
-            log_error(f"Unable to parsing function arguments:\n{arguments}\nError: {str(e)}")
+            log_warning(f"Unable to parsing function arguments:\n{arguments}\nError: {str(e)}")
             function_call.error = f"Error while parsing function arguments: {e}\n\n Please fix and retry."
             return function_call
     return function_call
@@ -150,7 +150,7 @@ def cache_result(enable_cache: bool = True, cache_dir: Optional[str] = None, cac
                     # Remove expired entry
                     os.remove(cache_file)
                 except Exception as e:
-                    log_error(f"Error reading cache: {str(e)}")
+                    log_warning(f"Error reading cache: {str(e)}")
                     # Continue with function execution if cache read fails
 
             # Execute the function and cache the result
@@ -160,7 +160,7 @@ def cache_result(enable_cache: bool = True, cache_dir: Optional[str] = None, cac
                 with open(cache_file, "w", encoding="utf-8") as f:
                     json.dump({"timestamp": time.time(), "result": result}, f)
             except Exception as e:
-                log_error(f"Error writing cache: {str(e)}")
+                log_warning(f"Error writing cache: {str(e)}")
                 # Continue even if cache write fails
 
             return result
