@@ -8,7 +8,7 @@ from agno.exceptions import RetryAgentRun, StopAgentRun
 from agno.tools import tool
 from agno.tools.function import FunctionCall
 from agno.utils.functions import get_function_call
-from agno.utils.log import logger
+from agno.utils import log as agno_log
 
 
 class _Capture(logging.Handler):
@@ -23,6 +23,8 @@ class _Capture(logging.Handler):
 @pytest.fixture
 def records():
     handler = _Capture()
+    # Resolve the active logger at test time; earlier tests may have switched it to the team or workflow logger.
+    logger = agno_log.logger
     old_level = logger.level
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
