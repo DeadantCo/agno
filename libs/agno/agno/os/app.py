@@ -21,6 +21,7 @@ from agno.agent import Agent, AgentFactory, RemoteAgent
 from agno.agent.protocol import AgentProtocol
 from agno.agents.base import BaseExternalAgent
 from agno.db.base import AsyncBaseDb, BaseDb
+from agno.db.utils import database_error_message
 from agno.exceptions import AgnoError, SessionBusyError
 from agno.job_queue import QueueConfig
 from agno.knowledge.knowledge import Knowledge
@@ -86,12 +87,16 @@ from agno.os.utils import (
     collect_mcp_tools_from_workflow,
     find_conflicting_routes,
     flatten_routes,
+    get_metrics_calculation,
+    has_metrics_lock_row,
     load_yaml_config,
     resolve_origins,
     setup_tracing_for_os,
+    stop_metrics_refresh_on_read,
     update_cors_middleware,
 )
 from agno.registry import Registry
+from agno.registry._reserved import _listed
 from agno.remote.base import RemoteDb, RemoteKnowledge
 from agno.team import RemoteTeam, Team, TeamFactory
 from agno.utils.log import log_debug, log_error, log_info, log_warning
@@ -284,6 +289,55 @@ async def scheduler_lifespan(app: FastAPI, agent_os: "AgentOS"):
     yield
 
     await poller.stop()
+
+
+# Default timeout (in seconds) when stopping the metrics calculation
+_DEFAULT_METRICS_STOP_TIMEOUT = 30
+
+
+@asynccontextmanager
+async def metrics_lifespan(app: FastAPI, agent_os: "AgentOS"):
+    """Calculate the metrics of every database with a lock row in the background: once at startup, then every
+    metrics_calculation_interval_seconds. The lock row lets one process calculate at a time."""
+    from itertools import chain
+
+    # A database registered under several ids is calculated once
+    dbs = list({id(db): db for db in chain.from_iterable(agent_os.dbs.values()) if has_metrics_lock_row(db)}.values())
+    if not dbs:
+        yield
+        return
+
+    # Calculated here, so a read never calculates them
+    for db in dbs:
+        stop_metrics_refresh_on_read(db)
+
+    stopping = asyncio.Event()
+
+    async def calculate_loop() -> None:
+        """Main loop: calculate first, then sleep."""
+        while not stopping.is_set():
+            for db in dbs:
+                try:
+                    # Checked between days, so a shutdown releases the lock instead of holding it for its lease
+                    if isinstance(db, AsyncBaseDb):
+                        await get_metrics_calculation(db, should_stop=stopping.is_set)()
+                    elif isinstance(db, BaseDb):
+                        await asyncio.to_thread(get_metrics_calculation(db, should_stop=stopping.is_set))
+                except Exception as exc:
+                    log_error(f"Metrics calculation error: {database_error_message(exc)}")
+            with contextlib.suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(stopping.wait(), timeout=agent_os.settings.metrics_calculation_interval_seconds)
+
+    task = asyncio.create_task(calculate_loop())
+
+    yield
+
+    # A calculation in progress finishes before the database closes its connections
+    stopping.set()
+    try:
+        await asyncio.wait_for(task, timeout=_DEFAULT_METRICS_STOP_TIMEOUT)
+    except asyncio.TimeoutError as e:
+        log_warning(f"Timed out waiting for the metrics calculation during shutdown: {e}")
 
 
 def _combine_app_lifespans(lifespans: list) -> Any:
@@ -688,23 +742,25 @@ class AgentOS:
         from agno.os.manager.manager import _build_manager
 
         self._manager_catalog_checked: Set[int] = set()
-        self._company_manager: Optional[Agent] = None
-        self.company_manager_unavailable_reason: Optional[str] = None
+        self._mini_agent: Optional[Agent] = None
+        self._mini_agent_unavailable_reason: Optional[str] = None
+        # The Routine API's PATCH handler, set when the Company routes are built.
+        self._routine_api_update: Any = None
         if self.company is not None:
-            from agno.company.company_manager import _build_company_manager
             from agno.company.execution import _mount_executors
+            from agno.company.mini_agent import _build_mini_agent
 
             _mount_executors(self)
 
             company_model = self.company.model
             if company_model is None and self.registry is not None and self.registry.models:
                 company_model = self.registry.models[0]
-            self._company_manager = _build_company_manager(self, company_model)
-            if self._company_manager is None:
-                self.company_manager_unavailable_reason = (
-                    "Company Manager unavailable: configure CompanyConfig(model=...) or Registry(models=[...])"
+            self._mini_agent = _build_mini_agent(self, company_model)
+            if self._mini_agent is None:
+                self._mini_agent_unavailable_reason = (
+                    "Mini Agent unavailable: configure CompanyConfig(model=...) or Registry(models=[...])"
                     if company_model is None
-                    else "Company Manager unavailable: Company requires a database"
+                    else "Mini Agent unavailable: Company requires a database"
                 )
 
         self._manager: Optional["_Manager"] = None
@@ -718,41 +774,13 @@ class AgentOS:
             self.agents = list(self.agents or [])
             self.teams = [*(self.teams or []), self._manager.team]
 
-        if self._company_manager is not None:
+        if self._mini_agent is not None:
             if self.registry is None:
                 self.registry = Registry()
-            self.registry.exclude_components([self._company_manager])
-            if self._manager is not None:
-                from agno.company.company_manager import _build_company_manager
-                from agno.os.manager.prompts import COMPANY_COORDINATION_INSTRUCTIONS, FOCUSED_EXECUTION_INSTRUCTIONS
-
-                # A separate member keeps the manager's execution policy off the served
-                # Company Manager, which direct chat and Routines run.
-                member = _build_company_manager(self, self._company_manager.model)
-                assert member is not None
-                member.tool_call_limit = self._manager.config.member_tool_call_limit
-                assert isinstance(member.instructions, str)
-                member.instructions = [member.instructions, FOCUSED_EXECUTION_INSTRUCTIONS]
-                self.registry.exclude_components([member])
-                self._manager.company_manager = member
-                assert isinstance(self._manager.team.members, list)
-                self._manager.team.members.append(member)
-                assert isinstance(self._manager.team.instructions, list)
-                self._manager.team.instructions.append(COMPANY_COORDINATION_INSTRUCTIONS)
-            self.agents = [*(self.agents or []), self._company_manager]
-        if self._company_db is not None:
-            from agno.company.details import _company_instructions
-
-            contextual_managers: List[Any] = [self._company_manager]
-            if self._manager is not None:
-                contextual_managers.extend([self._manager.team, self._manager.company_manager])
-            for contextual_manager in contextual_managers:
-                if contextual_manager is not None:
-                    base_instructions = contextual_manager.instructions
-                    contextual_manager.instructions = _company_instructions(
-                        self._company_db,
-                        [base_instructions] if isinstance(base_instructions, str) else list(base_instructions or []),
-                    )
+            self.registry.exclude_components([self._mini_agent])
+            self.registry._mini_agent = self._mini_agent
+            # Served so the scheduler and the Task queue can reach it; listings leave it out.
+            self.agents = [*(self.agents or []), self._mini_agent]
         self._apply_manager_manifest()
 
         self._initialize_agents()
@@ -790,25 +818,6 @@ class AgentOS:
         """The OS Manager team, or None when disabled. Supports run() and arun()."""
         return self._manager.team if self._manager is not None else None
 
-    @property
-    def company_manager(self) -> Optional[Agent]:
-        """The built-in Company Manager, or None with an unavailable reason."""
-        return self._company_manager
-
-    @property
-    def product_manager(self) -> Optional[Agent]:
-        """Deprecated alias of ``company_manager``."""
-        log_warning("AgentOS.product_manager is deprecated; use AgentOS.company_manager.")
-        return self._company_manager
-
-    @property
-    def product_manager_unavailable_reason(self) -> Optional[str]:
-        """Deprecated alias of ``company_manager_unavailable_reason``."""
-        log_warning(
-            "AgentOS.product_manager_unavailable_reason is deprecated; use AgentOS.company_manager_unavailable_reason."
-        )
-        return self.company_manager_unavailable_reason
-
     def _owned_by_manager(self, component: Any) -> bool:
         """True for the manager's team and members, which never enter the registry."""
         return (getattr(component, "_registry_excluded", False) is True) or (
@@ -818,14 +827,9 @@ class AgentOS:
     def _apply_manager_manifest(self) -> None:
         """Set default UI descriptions and prompts without replacing application settings."""
         from agno.os.config import AgentOSConfig
-        from agno.registry._reserved import COMPANY_MANAGER_ID, RESERVED_MEMBER_IDS
+        from agno.registry._reserved import RESERVED_MEMBER_IDS
 
         defaults = self._manager.manifest() if self._manager is not None else {}
-        # Company Manager is served with or without OS Manager, so it always gets its own chat card.
-        if self._company_manager is not None:
-            from agno.company.company_manager import _company_manager_manifest
-
-            defaults[COMPANY_MANAGER_ID] = _company_manager_manifest()
         if not defaults:
             return
         if self.config is None:
@@ -1030,7 +1034,12 @@ class AgentOS:
                 agents=self._agents or None,  # type: ignore[arg-type]
                 teams=self._teams or None,  # type: ignore[arg-type]
             ),
-            get_metrics_router(dbs=self.dbs),
+            get_metrics_router(
+                dbs=self.dbs,
+                settings=self.settings,
+                role_store=self._authz_role_store,
+                auth_enabled=self._auth_configured(),
+            ),
             get_knowledge_router(knowledge_instances=self.knowledge_instances),
             get_traces_router(dbs=self.dbs),
             get_database_router(self, settings=self.settings),
@@ -1170,7 +1179,7 @@ class AgentOS:
 
     def _get_a2a_agents(self) -> Optional[List[Any]]:
         """The agents the A2A interface serves: external agents (Claude, Codex, ...) next to the local agents."""
-        a2a_agents = [a for a in (self.agents or []) if isinstance(a, (Agent, BaseExternalAgent))]
+        a2a_agents = [a for a in _listed(self.agents) if isinstance(a, (Agent, BaseExternalAgent))]
         return a2a_agents or None
 
     def _get_a2a_security_schemes(self) -> Optional[Dict[str, Any]]:
@@ -1195,7 +1204,7 @@ class AgentOS:
             [*(self.agents or []), *(self.teams or []), *(self.workflows or [])],
             owned=[
                 *(self._manager.components if self._manager is not None else []),
-                *([self._company_manager] if self._company_manager is not None else []),
+                *([self._mini_agent] if self._mini_agent is not None else []),
             ],
         )
         duplicate_ids: List[str] = []
@@ -1384,7 +1393,7 @@ class AgentOS:
                     self._prepare_sandboxed_agent(entry, self.db)
 
         # Manager specialists need normal initialization, but are not served agents.
-        agents_to_initialize = [*self._agents, *(self._manager.agents if self._manager else [])]
+        agents_to_initialize = [*self._agents, *([self._manager.builder] if self._manager else [])]
         if not agents_to_initialize:
             return
 
@@ -1714,6 +1723,7 @@ class AgentOS:
 
         from agno.company.routines import _RoutineResultGuardrail
         from agno.tools.company import CompanyTools
+        from agno.tools.company_files import CompanyFileTools
 
         company = self.company
 
@@ -1721,6 +1731,9 @@ class AgentOS:
             found = False
             for entry in entries or []:
                 toolkit = getattr(entry, "source_toolkit", None) or entry
+                if isinstance(toolkit, CompanyFileTools):
+                    # Its refused writes fail a Routine run through the same result check.
+                    found = True
                 if isinstance(toolkit, CompanyTools):
                     found = True
                     if not toolkit._interfaces_explicit:
@@ -2004,6 +2017,10 @@ class AgentOS:
             if self._scheduler_enabled and self.db is not None:
                 lifespans.append(partial(scheduler_lifespan, agent_os=self))
 
+            # The metrics lifespan (after db so tables exist)
+            if self.settings.metrics_calculation_enabled:
+                lifespans.append(partial(metrics_lifespan, agent_os=self))
+
             # The durable job queue worker (after db so tables exist)
             if self.queue is not None and self.queue.durable:
                 lifespans.append(partial(queue_lifespan, agent_os=self))
@@ -2061,6 +2078,10 @@ class AgentOS:
             if self._scheduler_enabled and self.db is not None:
                 lifespans.append(partial(scheduler_lifespan, agent_os=self))
 
+            # The metrics lifespan (after db so tables exist)
+            if self.settings.metrics_calculation_enabled:
+                lifespans.append(partial(metrics_lifespan, agent_os=self))
+
             # The durable job queue worker (after db so tables exist)
             if self.queue is not None and self.queue.durable:
                 lifespans.append(partial(queue_lifespan, agent_os=self))
@@ -2097,7 +2118,12 @@ class AgentOS:
                 agents=self._agents or None,  # type: ignore[arg-type]
                 teams=self._teams or None,  # type: ignore[arg-type]
             ),
-            get_metrics_router(dbs=self.dbs),
+            get_metrics_router(
+                dbs=self.dbs,
+                settings=self.settings,
+                role_store=self._authz_role_store,
+                auth_enabled=self._auth_configured(),
+            ),
             get_knowledge_router(knowledge_instances=self.knowledge_instances),
             get_traces_router(dbs=self.dbs),
             get_database_router(self, settings=self.settings),
@@ -3369,7 +3395,23 @@ class AgentOS:
         for db_id, dbs in self.dbs.items():
             if db_id not in dbs_with_specific_config:
                 # Collect unique table names from all databases with the same id
-                unique_tables = list({db.metrics_table_name for db in dbs if db.metrics_table_name is not None})
+                unique_tables = list(
+                    dict.fromkeys(
+                        table_name
+                        for db in dbs
+                        for table_name in (
+                            (
+                                db.component_metrics_table_name,
+                                db.aggregate_metrics_table_name,
+                                db.metrics_refreshes_table_name,
+                            )
+                            # A remote database lists the tables its own AgentOS listed
+                            if has_metrics_lock_row(db) or isinstance(db, RemoteDb)
+                            else (db.metrics_table_name,)
+                        )
+                        if table_name is not None
+                    )
+                )
                 metrics_config.dbs.append(
                     DatabaseConfig(
                         db_id=db_id,
