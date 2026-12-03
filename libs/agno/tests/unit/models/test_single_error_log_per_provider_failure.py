@@ -33,7 +33,7 @@ def collected(monkeypatch):
     monkeypatch.setattr(log_module, "agent_logger", loggers["agno"])
     monkeypatch.setattr(log_module, "team_logger", loggers["agno-team"])
     monkeypatch.setattr(log_module, "workflow_logger", loggers["agno-workflow"])
-    monkeypatch.setattr(log_module, "logger", loggers["agno"])
+    log_module.use_agent_logger()
     logging.disable(logging.NOTSET)
     try:
         yield handler
