@@ -1285,7 +1285,7 @@ class GeminiInteractions(Model):
             return self._parse_provider_response(interaction)
 
         except Exception as e:
-            log_error(f"Error from Gemini Interactions API: {str(e)}")
+            log_warning(f"Error from Gemini Interactions API: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
 
     def invoke_stream(
@@ -1358,7 +1358,7 @@ class GeminiInteractions(Model):
             assistant_message.metrics.stop_timer()
 
         except Exception as e:
-            log_error(f"Error from Gemini Interactions API (stream): {str(e)}")
+            log_warning(f"Error from Gemini Interactions API (stream): {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
 
     async def ainvoke(
@@ -1387,7 +1387,7 @@ class GeminiInteractions(Model):
             return self._parse_provider_response(interaction)
 
         except Exception as e:
-            log_error(f"Error from Gemini Interactions API (async): {str(e)}")
+            log_warning(f"Error from Gemini Interactions API (async): {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
 
     async def ainvoke_stream(
@@ -1457,5 +1457,5 @@ class GeminiInteractions(Model):
             assistant_message.metrics.stop_timer()
 
         except Exception as e:
-            log_error(f"Error from Gemini Interactions API (async stream): {str(e)}")
+            log_warning(f"Error from Gemini Interactions API (async stream): {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e

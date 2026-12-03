@@ -12,7 +12,7 @@ from agno.models.base import Model
 from agno.models.message import Message
 from agno.models.response import ModelResponse
 from agno.run.agent import RunOutput
-from agno.utils.log import log_debug, log_error, log_warning
+from agno.utils.log import log_debug, log_warning
 from agno.utils.openai import images_to_message
 
 try:
@@ -304,15 +304,15 @@ class Groq(Model):
             return model_response
 
         except (APIResponseValidationError, APIStatusError) as e:
-            log_error(f"Error calling Groq API: {str(e)}")
+            log_warning(f"Error calling Groq API: {str(e)}")
             raise ModelProviderError(
                 message=e.response.text, status_code=e.response.status_code, model_name=self.name, model_id=self.id
             ) from e
         except APIError as e:
-            log_error(f"Error calling Groq API: {str(e)}")
+            log_warning(f"Error calling Groq API: {str(e)}")
             raise ModelProviderError(message=e.message, model_name=self.name, model_id=self.id) from e
         except Exception as e:
-            log_error(f"Unexpected error calling Groq API: {str(e)}")
+            log_warning(f"Unexpected error calling Groq API: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
 
     async def ainvoke(
@@ -346,15 +346,15 @@ class Groq(Model):
             return model_response
 
         except (APIResponseValidationError, APIStatusError) as e:
-            log_error(f"Error calling Groq API: {str(e)}")
+            log_warning(f"Error calling Groq API: {str(e)}")
             raise ModelProviderError(
                 message=e.response.text, status_code=e.response.status_code, model_name=self.name, model_id=self.id
             ) from e
         except APIError as e:
-            log_error(f"Error calling Groq API: {str(e)}")
+            log_warning(f"Error calling Groq API: {str(e)}")
             raise ModelProviderError(message=e.message, model_name=self.name, model_id=self.id) from e
         except Exception as e:
-            log_error(f"Unexpected error calling Groq API: {str(e)}")
+            log_warning(f"Unexpected error calling Groq API: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
 
     def invoke_stream(
@@ -388,15 +388,15 @@ class Groq(Model):
             assistant_message.metrics.stop_timer()
 
         except (APIResponseValidationError, APIStatusError) as e:
-            log_error(f"Error calling Groq API: {str(e)}")
+            log_warning(f"Error calling Groq API: {str(e)}")
             raise ModelProviderError(
                 message=e.response.text, status_code=e.response.status_code, model_name=self.name, model_id=self.id
             ) from e
         except APIError as e:
-            log_error(f"Error calling Groq API: {str(e)}")
+            log_warning(f"Error calling Groq API: {str(e)}")
             raise ModelProviderError(message=e.message, model_name=self.name, model_id=self.id) from e
         except Exception as e:
-            log_error(f"Unexpected error calling Groq API: {str(e)}")
+            log_warning(f"Unexpected error calling Groq API: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
 
     async def ainvoke_stream(
@@ -431,15 +431,15 @@ class Groq(Model):
             assistant_message.metrics.stop_timer()
 
         except (APIResponseValidationError, APIStatusError) as e:
-            log_error(f"Error calling Groq API: {str(e)}")
+            log_warning(f"Error calling Groq API: {str(e)}")
             raise ModelProviderError(
                 message=e.response.text, status_code=e.response.status_code, model_name=self.name, model_id=self.id
             ) from e
         except APIError as e:
-            log_error(f"Error calling Groq API: {str(e)}")
+            log_warning(f"Error calling Groq API: {str(e)}")
             raise ModelProviderError(message=e.message, model_name=self.name, model_id=self.id) from e
         except Exception as e:
-            log_error(f"Unexpected error calling Groq API: {str(e)}")
+            log_warning(f"Unexpected error calling Groq API: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
 
     # Override base method
