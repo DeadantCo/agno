@@ -4,11 +4,11 @@ from typing import List
 import pytest
 from pydantic import BaseModel
 
+import agno.utils.log as agno_log
 from agno.exceptions import RetryAgentRun, StopAgentRun
 from agno.tools import tool
 from agno.tools.function import FunctionCall
 from agno.utils.functions import get_function_call
-from agno.utils.log import logger
 
 
 class _Capture(logging.Handler):
@@ -22,6 +22,8 @@ class _Capture(logging.Handler):
 
 @pytest.fixture
 def records():
+    # Tools log through whichever logger is active now; an earlier test may have switched it (e.g. to the team logger).
+    logger = agno_log.logger
     handler = _Capture()
     old_level = logger.level
     logger.addHandler(handler)
