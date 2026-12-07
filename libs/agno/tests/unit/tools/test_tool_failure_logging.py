@@ -8,7 +8,7 @@ from agno.exceptions import RetryAgentRun, StopAgentRun
 from agno.tools import tool
 from agno.tools.function import FunctionCall
 from agno.utils.functions import get_function_call
-from agno.utils.log import logger
+from agno.utils.log import logger, use_agent_logger
 
 
 class _Capture(logging.Handler):
@@ -23,6 +23,7 @@ class _Capture(logging.Handler):
 @pytest.fixture
 def records():
     handler = _Capture()
+    use_agent_logger()
     old_level = logger.level
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)

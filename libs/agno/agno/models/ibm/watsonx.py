@@ -193,7 +193,7 @@ class WatsonX(Model):
             return model_response
 
         except Exception as e:
-            log_error(f"Error calling WatsonX API: {str(e)}")
+            log_warning(f"Error calling WatsonX API: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
 
     async def ainvoke(
@@ -230,7 +230,7 @@ class WatsonX(Model):
             return model_response
 
         except Exception as e:
-            log_error(f"Error calling WatsonX API: {str(e)}")
+            log_warning(f"Error calling WatsonX API: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
 
     def invoke_stream(
@@ -266,7 +266,7 @@ class WatsonX(Model):
             assistant_message.metrics.stop_timer()
 
         except Exception as e:
-            log_error(f"Error calling WatsonX API: {str(e)}")
+            log_warning(f"Error calling WatsonX API: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
 
     async def ainvoke_stream(
@@ -304,7 +304,7 @@ class WatsonX(Model):
             assistant_message.metrics.stop_timer()
 
         except Exception as e:
-            log_error(f"Error in async streaming from WatsonX API: {str(e)}")
+            log_warning(f"Error in async streaming from WatsonX API: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
 
     # Override base method

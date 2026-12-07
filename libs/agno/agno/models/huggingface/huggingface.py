@@ -277,10 +277,10 @@ class HuggingFace(Model):
             return self._parse_provider_response(provider_response, response_format=response_format)
 
         except InferenceTimeoutError as e:
-            log_error(f"Error invoking HuggingFace model: {str(e)}")
+            log_warning(f"Error invoking HuggingFace model: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
         except Exception as e:
-            log_error(f"Unexpected error invoking HuggingFace model: {str(e)}")
+            log_warning(f"Unexpected error invoking HuggingFace model: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
 
     async def ainvoke(
@@ -308,10 +308,10 @@ class HuggingFace(Model):
             return self._parse_provider_response(provider_response, response_format=response_format)
 
         except InferenceTimeoutError as e:
-            log_error(f"Error invoking HuggingFace model: {str(e)}")
+            log_warning(f"Error invoking HuggingFace model: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
         except Exception as e:
-            log_error(f"Unexpected error invoking HuggingFace model: {str(e)}")
+            log_warning(f"Unexpected error invoking HuggingFace model: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
 
     def invoke_stream(
@@ -344,10 +344,10 @@ class HuggingFace(Model):
             assistant_message.metrics.stop_timer()
 
         except InferenceTimeoutError as e:
-            log_error(f"Error invoking HuggingFace model: {str(e)}")
+            log_warning(f"Error invoking HuggingFace model: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
         except Exception as e:
-            log_error(f"Unexpected error invoking HuggingFace model: {str(e)}")
+            log_warning(f"Unexpected error invoking HuggingFace model: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
 
     async def ainvoke_stream(
@@ -379,10 +379,10 @@ class HuggingFace(Model):
             assistant_message.metrics.stop_timer()
 
         except InferenceTimeoutError as e:
-            log_error(f"Error invoking HuggingFace model: {str(e)}")
+            log_warning(f"Error invoking HuggingFace model: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
         except Exception as e:
-            log_error(f"Unexpected error invoking HuggingFace model: {str(e)}")
+            log_warning(f"Unexpected error invoking HuggingFace model: {str(e)}")
             raise ModelProviderError(message=str(e), model_name=self.name, model_id=self.id) from e
 
     # Override base method
