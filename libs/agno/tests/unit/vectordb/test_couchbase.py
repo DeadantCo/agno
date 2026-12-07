@@ -282,9 +282,22 @@ def test_exists(couchbase_fts, mock_scope):
     couchbase_fts._bucket.collections().get_all_scopes.return_value = [mock_scope_without_collection]
     assert couchbase_fts.exists() is False
 
-    # Test exception handling
+    # Cluster errors propagate instead of being reported as a missing collection
     couchbase_fts._bucket.collections().get_all_scopes.side_effect = Exception("Test error")
-    assert couchbase_fts.exists() is False
+    with pytest.raises(Exception, match="Test error"):
+        couchbase_fts.exists()
+
+
+def test_exists_cluster_failure_does_not_drop_collection(couchbase_fts_overwrite, mock_bucket):
+    """A cluster failure must not be reported as a missing collection and trigger an overwrite drop."""
+    collections_mgr = mock_bucket.collections.return_value
+    collections_mgr.get_all_scopes.side_effect = Exception("cluster timeout")
+
+    with pytest.raises(Exception, match="cluster timeout"):
+        if not couchbase_fts_overwrite.exists():
+            couchbase_fts_overwrite.create()
+
+    collections_mgr.drop_collection.assert_not_called()
 
 
 def test_prepare_doc(couchbase_fts, mock_embedder):
@@ -1024,10 +1037,29 @@ async def test_async_exists(couchbase_fts):
 
         # Case 4: Exception during get_all_scopes
         mock_collections_mgr.get_all_scopes.side_effect = Exception("Test error")
-        assert await couchbase_fts.async_exists() is False  # Should return False on error
+        with pytest.raises(Exception, match="Test error"):
+            await couchbase_fts.async_exists()
         mock_get_async_bucket.assert_called_once()
         mock_bucket_inst.collections.assert_called_once()
         mock_collections_mgr.get_all_scopes.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_async_exists_cluster_failure_does_not_drop_collection(couchbase_fts_overwrite):
+    """A cluster failure must not be reported as a missing collection and trigger an overwrite drop."""
+    mock_bucket_inst = AsyncMock(spec=AsyncBucket)
+    mock_collections_mgr = AsyncMock()
+    mock_bucket_inst.collections = Mock(return_value=mock_collections_mgr)
+    mock_collections_mgr.get_all_scopes = AsyncMock(side_effect=Exception("cluster timeout"))
+
+    with patch.object(CouchbaseSearch, "get_async_bucket", new_callable=AsyncMock) as mock_get_async_bucket:
+        mock_get_async_bucket.return_value = mock_bucket_inst
+
+        with pytest.raises(Exception, match="cluster timeout"):
+            if not await couchbase_fts_overwrite.async_exists():
+                await couchbase_fts_overwrite.async_create()
+
+        mock_collections_mgr.drop_collection.assert_not_called()
 
 
 @pytest.mark.asyncio
