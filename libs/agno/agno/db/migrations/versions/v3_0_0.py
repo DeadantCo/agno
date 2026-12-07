@@ -29,7 +29,7 @@ rebuilt.
 import json
 import time
 from contextlib import asynccontextmanager, contextmanager
-from typing import Any, AsyncGenerator, Dict, Generator, List, Optional
+from typing import Any, AsyncGenerator, Dict, Generator, List, Optional, Tuple
 
 from agno.db.base import AsyncBaseDb, BaseDb
 from agno.db.migrations.utils import quote_db_identifier
@@ -744,6 +744,22 @@ async def _async_sqlite_has_unique_on(sess, quoted_table: str, columns: List[str
     return False
 
 
+def _legacy_runs_page_query(quoted_table: str, last_session_id: Optional[str]) -> Tuple[Any, Dict[str, Any]]:
+    """One keyset page of sessions that still carry legacy runs, ordered by session_id.
+
+    Paging by key instead of holding a cursor open lets every page be committed on its own:
+    memory stays bounded by BATCH_SIZE and a crash loses at most the page in flight. The
+    run inserts are idempotent, so a rerun skips what was already copied.
+    """
+    after = " AND session_id > :last_session_id" if last_session_id is not None else ""
+    params: Dict[str, Any] = {"last_session_id": last_session_id} if last_session_id is not None else {}
+    query = text(
+        f"SELECT session_id, user_id, runs FROM {quoted_table} "
+        f"WHERE runs IS NOT NULL{after} ORDER BY session_id LIMIT {BATCH_SIZE}"
+    )
+    return query, params
+
+
 # ---------------------------------------------------------------------------
 # PostgreSQL
 # ---------------------------------------------------------------------------
@@ -762,7 +778,8 @@ def _migrate_postgres_sessions(db: BaseDb, table_name: str) -> bool:
     if runs_table is None:
         return False
 
-    with db.Session() as sess, sess.begin():  # type: ignore
+    # No enclosing transaction: each batch is committed on its own, so a crash keeps earlier batches.
+    with db.Session() as sess:  # type: ignore
         table_exists = sess.execute(
             text(
                 "SELECT EXISTS ("
@@ -780,16 +797,12 @@ def _migrate_postgres_sessions(db: BaseDb, table_name: str) -> bool:
             log_info(f"Table {table_name} has no runs column, skipping migration")
             return False
 
-        # Move all runs into the runs table
-        # Server-side cursor: without it the driver buffers every session's runs before the
-        # first fetchmany, and BATCH_SIZE would bound nothing.
-        result = sess.execute(
-            text(f"SELECT session_id, user_id, runs FROM {full_table} WHERE runs IS NOT NULL"),
-            execution_options={"stream_results": True},
-        )
+        # Move all runs into the runs table, one keyset page and one commit at a time
         migrated_runs = 0
+        last_session_id: Optional[str] = None
         while True:
-            batch = result.fetchmany(BATCH_SIZE)
+            query, params = _legacy_runs_page_query(full_table, last_session_id)
+            batch = sess.execute(query, params).fetchmany(BATCH_SIZE)
             if not batch:
                 break
 
@@ -801,6 +814,8 @@ def _migrate_postgres_sessions(db: BaseDb, table_name: str) -> bool:
                 insert_stmt = postgresql.insert(runs_table).on_conflict_do_nothing(index_elements=["run_id"])
                 sess.execute(insert_stmt, rows)
                 migrated_runs += len(rows)
+            sess.commit()
+            last_session_id = batch[-1][0]
 
         log_info(f"-- Copied {migrated_runs} runs from {table_name} into the runs table")
         log_info(
@@ -824,7 +839,8 @@ async def _migrate_async_postgres_sessions(db: AsyncBaseDb, table_name: str) -> 
     if runs_table is None:
         return False
 
-    async with db.async_session_factory() as sess, sess.begin():  # type: ignore
+    # No enclosing transaction: each batch is committed on its own, so a crash keeps earlier batches.
+    async with db.async_session_factory() as sess:  # type: ignore
         table_exists = (
             await sess.execute(
                 text(
@@ -845,13 +861,12 @@ async def _migrate_async_postgres_sessions(db: AsyncBaseDb, table_name: str) -> 
             log_info(f"Table {table_name} has no runs column, skipping migration")
             return False
 
-        # Move all runs into the runs table
-        # stream() uses a server-side cursor; execute() would buffer every session's runs
-        # before the first fetchmany, and BATCH_SIZE would bound nothing.
-        result = await sess.stream(text(f"SELECT session_id, user_id, runs FROM {full_table} WHERE runs IS NOT NULL"))
+        # Move all runs into the runs table, one keyset page and one commit at a time
         migrated_runs = 0
+        last_session_id: Optional[str] = None
         while True:
-            batch = await result.fetchmany(BATCH_SIZE)
+            query, params = _legacy_runs_page_query(full_table, last_session_id)
+            batch = (await sess.execute(query, params)).fetchmany(BATCH_SIZE)
             if not batch:
                 break
 
@@ -863,6 +878,8 @@ async def _migrate_async_postgres_sessions(db: AsyncBaseDb, table_name: str) -> 
                 insert_stmt = postgresql.insert(runs_table).on_conflict_do_nothing(index_elements=["run_id"])
                 await sess.execute(insert_stmt, rows)
                 migrated_runs += len(rows)
+            await sess.commit()
+            last_session_id = batch[-1][0]
 
         log_info(f"-- Copied {migrated_runs} runs from {table_name} into the runs table")
         log_info(
@@ -885,7 +902,8 @@ def _migrate_sqlite_sessions(db: BaseDb, table_name: str) -> bool:
     if runs_table is None:
         return False
 
-    with db.Session() as sess, sess.begin():  # type: ignore
+    # No enclosing transaction: each batch is committed on its own, so a crash keeps earlier batches.
+    with db.Session() as sess:  # type: ignore
         table_exists = sess.execute(
             text("SELECT 1 FROM sqlite_master WHERE type='table' AND name=:table_name"),
             {"table_name": table_name},
@@ -900,11 +918,12 @@ def _migrate_sqlite_sessions(db: BaseDb, table_name: str) -> bool:
             log_info(f"Table {table_name} has no runs column, skipping migration")
             return False
 
-        # Move all runs into the runs table
-        result = sess.execute(text(f"SELECT session_id, user_id, runs FROM {table_name} WHERE runs IS NOT NULL"))
+        # Move all runs into the runs table, one keyset page and one commit at a time
         migrated_runs = 0
+        last_session_id: Optional[str] = None
         while True:
-            batch = result.fetchmany(BATCH_SIZE)
+            query, params = _legacy_runs_page_query(table_name, last_session_id)
+            batch = sess.execute(query, params).fetchmany(BATCH_SIZE)
             if not batch:
                 break
 
@@ -916,6 +935,8 @@ def _migrate_sqlite_sessions(db: BaseDb, table_name: str) -> bool:
                 insert_stmt = sqlite.insert(runs_table).on_conflict_do_nothing(index_elements=["run_id"])
                 sess.execute(insert_stmt, rows)
                 migrated_runs += len(rows)
+            sess.commit()
+            last_session_id = batch[-1][0]
 
         log_info(f"-- Copied {migrated_runs} runs from {table_name} into the runs table")
         log_info(
@@ -933,7 +954,8 @@ async def _migrate_async_sqlite_sessions(db: AsyncBaseDb, table_name: str) -> bo
     if runs_table is None:
         return False
 
-    async with db.async_session_factory() as sess, sess.begin():  # type: ignore
+    # No enclosing transaction: each batch is committed on its own, so a crash keeps earlier batches.
+    async with db.async_session_factory() as sess:  # type: ignore
         table_exists = (
             await sess.execute(
                 text("SELECT 1 FROM sqlite_master WHERE type='table' AND name=:table_name"),
@@ -950,11 +972,12 @@ async def _migrate_async_sqlite_sessions(db: AsyncBaseDb, table_name: str) -> bo
             log_info(f"Table {table_name} has no runs column, skipping migration")
             return False
 
-        # Move all runs into the runs table
-        result = await sess.execute(text(f"SELECT session_id, user_id, runs FROM {table_name} WHERE runs IS NOT NULL"))
+        # Move all runs into the runs table, one keyset page and one commit at a time
         migrated_runs = 0
+        last_session_id: Optional[str] = None
         while True:
-            batch = result.fetchmany(BATCH_SIZE)
+            query, params = _legacy_runs_page_query(table_name, last_session_id)
+            batch = (await sess.execute(query, params)).fetchmany(BATCH_SIZE)
             if not batch:
                 break
 
@@ -966,6 +989,8 @@ async def _migrate_async_sqlite_sessions(db: AsyncBaseDb, table_name: str) -> bo
                 insert_stmt = sqlite.insert(runs_table).on_conflict_do_nothing(index_elements=["run_id"])
                 await sess.execute(insert_stmt, rows)
                 migrated_runs += len(rows)
+            await sess.commit()
+            last_session_id = batch[-1][0]
 
         log_info(f"-- Copied {migrated_runs} runs from {table_name} into the runs table")
         log_info(
@@ -1196,7 +1221,8 @@ def _migrate_mysql_like_sessions(db: BaseDb, table_name: str) -> bool:
     if runs_table is None:
         return False
 
-    with db.Session() as sess, sess.begin():  # type: ignore
+    # No enclosing transaction: each batch is committed on its own, so a crash keeps earlier batches.
+    with db.Session() as sess:  # type: ignore
         # SingleStore leaves db_schema as None and uses the connection's database
         db_schema = db.db_schema or sess.execute(text("SELECT DATABASE()")).scalar()  # type: ignore
 
@@ -1229,13 +1255,12 @@ def _migrate_mysql_like_sessions(db: BaseDb, table_name: str) -> bool:
             log_info(f"Table {table_name} has no runs column, skipping migration")
             return False
 
-        # Copy every legacy run into the runs table
-        result = sess.execute(
-            text(f"SELECT session_id, user_id, runs FROM `{db_schema}`.`{table_name}` WHERE runs IS NOT NULL")
-        )
+        # Copy every legacy run into the runs table, one keyset page and one commit at a time
         migrated_runs = 0
+        last_session_id: Optional[str] = None
         while True:
-            batch = result.fetchmany(BATCH_SIZE)
+            query, params = _legacy_runs_page_query(f"`{db_schema}`.`{table_name}`", last_session_id)
+            batch = sess.execute(query, params).fetchmany(BATCH_SIZE)
             if not batch:
                 break
 
@@ -1252,6 +1277,8 @@ def _migrate_mysql_like_sessions(db: BaseDb, table_name: str) -> bool:
                 insert_stmt = insert_stmt.on_duplicate_key_update(run_id=insert_stmt.inserted.run_id)
                 sess.execute(insert_stmt)
                 migrated_runs += len(rows)
+            sess.commit()
+            last_session_id = batch[-1][0]
 
         log_info(f"-- Copied {migrated_runs} runs from {table_name} into the runs table")
         log_info(
@@ -1268,7 +1295,8 @@ async def _migrate_async_mysql_sessions(db: AsyncBaseDb, table_name: str) -> boo
     if runs_table is None:
         return False
 
-    async with db.async_session_factory() as sess, sess.begin():  # type: ignore
+    # No enclosing transaction: each batch is committed on its own, so a crash keeps earlier batches.
+    async with db.async_session_factory() as sess:  # type: ignore
         # SingleStore leaves db_schema as None and uses the connection's database
         db_schema = db.db_schema or (await sess.execute(text("SELECT DATABASE()"))).scalar()  # type: ignore
 
@@ -1300,12 +1328,11 @@ async def _migrate_async_mysql_sessions(db: AsyncBaseDb, table_name: str) -> boo
             log_info(f"Table {table_name} has no runs column, skipping migration")
             return False
 
-        result = await sess.execute(
-            text(f"SELECT session_id, user_id, runs FROM `{db_schema}`.`{table_name}` WHERE runs IS NOT NULL")
-        )
         migrated_runs = 0
+        last_session_id: Optional[str] = None
         while True:
-            batch = result.fetchmany(BATCH_SIZE)
+            query, params = _legacy_runs_page_query(f"`{db_schema}`.`{table_name}`", last_session_id)
+            batch = (await sess.execute(query, params)).fetchmany(BATCH_SIZE)
             if not batch:
                 break
 
@@ -1318,6 +1345,8 @@ async def _migrate_async_mysql_sessions(db: AsyncBaseDb, table_name: str) -> boo
                 insert_stmt = insert_stmt.on_duplicate_key_update(run_id=insert_stmt.inserted.run_id)
                 await sess.execute(insert_stmt)
                 migrated_runs += len(rows)
+            await sess.commit()
+            last_session_id = batch[-1][0]
 
         log_info(f"-- Copied {migrated_runs} runs from {table_name} into the runs table")
         log_info(
