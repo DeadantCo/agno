@@ -154,3 +154,13 @@ those require service and model credentials.
 **Result:** All three agents called `generate_image`. The script saved `tmp/nature_0.png`, `tmp/apple_0.png` and `tmp/apple_1.png` from the returned image bytes.
 
 ---
+
+### anysearch_tools.py
+
+**Status:** Smoke-only (no network or OPENAI_API_KEY available locally)
+
+**Description:** `AnySearchTools` for search, vertical search, batch search, extract and sub-domain listing, sync and async.
+
+**Result:** `pytest libs/agno/tests/unit/tools/test_anysearch.py` covers every tool, sync and async, with `httpx.MockTransport`. A live run against AnySearch is pending.
+
+---
