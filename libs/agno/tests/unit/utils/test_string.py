@@ -542,3 +542,10 @@ def test_extract_json_objects_ignores_unmatched_opening_brace():
     assert _extract_json_objects(text) == ['{"a": 1}']
     assert parse_response_dict_str(text) == {"a": 1}
     assert _extract_json_objects('Open { here and { there, then {"a": 1} and {"b": 2}') == ['{"a": 1}', '{"b": 2}']
+
+
+def test_hash_string_sha256_none_matches_empty_string():
+    """None content (e.g. Document without content) hashes like an empty string."""
+    from agno.utils.string import hash_string_sha256
+
+    assert hash_string_sha256(None) == hash_string_sha256("")  # type: ignore[arg-type]
