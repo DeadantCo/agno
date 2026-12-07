@@ -1306,3 +1306,37 @@ def test_hybrid_search_falls_back_to_vector_on_no_usable_tokens(mock_engine):
         # Embedder was called — vector search still runs even with no text tokens
         local_embedder.get_embedding.assert_called_once_with("!@#$")
         assert results == []
+
+
+def _compiled_filter_params(db, expr):
+    from sqlalchemy import Column, MetaData, Table
+    from sqlalchemy.dialects import postgresql
+
+    table = Table("t", MetaData(), Column("meta_data", postgresql.JSONB))
+    condition = db._dsl_to_sqlalchemy(expr.to_dict(), table)
+    return condition.compile(dialect=postgresql.dialect()).params
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [(True, "true"), (False, "false"), ("high", "high"), (3, "3"), (1.5, "1.5")],
+)
+def test_dsl_eq_renders_value_like_jsonb_text(mock_pgvector, value, expected):
+    from agno.filters import EQ
+
+    params = _compiled_filter_params(mock_pgvector, EQ("key", value))
+    assert params["param_1"] == expected
+
+
+def test_dsl_in_renders_booleans_like_jsonb_text(mock_pgvector):
+    from agno.filters import IN
+
+    params = _compiled_filter_params(mock_pgvector, IN("key", [True, False]))
+    assert params["param_1"] == ["true", "false"]
+
+
+def test_dsl_in_keeps_string_and_number_rendering(mock_pgvector):
+    from agno.filters import IN
+
+    params = _compiled_filter_params(mock_pgvector, IN("key", ["a", 2]))
+    assert params["param_1"] == ["a", "2"]
