@@ -537,3 +537,38 @@ def test_metadata_matches_helper(vector_db):
     # Test value mismatch
     target_metadata = {"cuisine": "Thai", "type": "curry"}
     assert vector_db._metadata_matches(row_metadata, target_metadata) is False
+
+
+def test_delete_by_metadata_boolean_criterion_matches_written_row(vector_db, mock_session, mock_table):
+    """A boolean criterion must match the row produced by insert(), which stringifies metadata."""
+    doc = Document(id="doc_bool", content="archived doc", meta_data={"archived": True}, name="bool_doc")
+    vector_db.insert(documents=[doc], content_hash="hash_bool")
+
+    written = mock_table.put_async.call_args.kwargs
+    assert written["metadata"]["archived"] == "True"
+
+    mock_result = MagicMock()
+    mock_result.__iter__ = MagicMock(return_value=iter([MagicMock(row_id="doc_bool", metadata_s=written["metadata"])]))
+    mock_session.execute.return_value = mock_result
+
+    assert vector_db.delete_by_metadata({"archived": True}) is True
+
+
+def test_delete_by_metadata_boolean_criterion_does_not_match_other_value(vector_db, mock_session):
+    """A boolean criterion must not match a row stored with the opposite boolean."""
+    mock_result = MagicMock()
+    mock_result.__iter__ = MagicMock(return_value=iter([MagicMock(row_id="doc_1", metadata_s={"archived": "False"})]))
+    mock_session.execute.return_value = mock_result
+
+    assert vector_db.delete_by_metadata({"archived": True}) is False
+
+
+def test_metadata_matches_boolean_criterion(vector_db):
+    """Boolean criteria match stringified and native rows, and reject the opposite value."""
+    assert vector_db._metadata_matches({"archived": "True"}, {"archived": True}) is True
+    assert vector_db._metadata_matches({"archived": "False"}, {"archived": False}) is True
+    assert vector_db._metadata_matches({"archived": True}, {"archived": True}) is True
+    assert vector_db._metadata_matches({"archived": False}, {"archived": False}) is True
+    assert vector_db._metadata_matches({"archived": "False"}, {"archived": True}) is False
+    assert vector_db._metadata_matches({"archived": False}, {"archived": True}) is False
+    assert vector_db._metadata_matches({"page": "7"}, {"page": 7}) is True

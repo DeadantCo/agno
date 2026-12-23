@@ -620,9 +620,10 @@ class Cassandra(VectorDb):
                 if key not in row_metadata:
                     return False
 
-                # Handle boolean values specially
+                # insert() and update_metadata() store values as strings, so a boolean
+                # criterion matches either its string form or a native boolean row value
                 if isinstance(value, bool):
-                    if row_metadata[key] != value:
+                    if row_metadata[key] != value and row_metadata[key] != str(value):
                         return False
                 else:
                     # For non-boolean values, convert to string for comparison
