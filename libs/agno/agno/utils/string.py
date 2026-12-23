@@ -50,9 +50,9 @@ def url_safe_string(input_string):
     return safe_string
 
 
-def hash_string_sha256(input_string):
-    # Encode the input string to bytes
-    encoded_string = input_string.encode("utf-8")
+def hash_string_sha256(input_string: Optional[str]) -> str:
+    # Encode the input string to bytes (None is treated as an empty string)
+    encoded_string = (input_string or "").encode("utf-8")
 
     # Create a SHA-256 hash object
     sha256_hash = hashlib.sha256()
