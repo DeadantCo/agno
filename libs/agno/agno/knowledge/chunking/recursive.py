@@ -57,9 +57,9 @@ class RecursiveChunking(ChunkingStrategy):
 
             new_start = end - self.overlap
             if new_start <= start:  # Prevent infinite loop
-                new_start = min(
-                    len(content), start + max(1, self.chunk_size // 10)
-                )  # Move forward by at least 10% of chunk size
+                # Move forward by up to 10% of chunk size, but never past this chunk's end,
+                # otherwise text between `end` and the new start is dropped from every chunk.
+                new_start = min(end, start + max(1, self.chunk_size // 10))
             start = new_start
 
         return chunks
