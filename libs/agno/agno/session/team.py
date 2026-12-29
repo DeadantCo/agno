@@ -10,6 +10,7 @@ from agno.models.message import Message
 from agno.run.agent import RunOutput, RunStatus
 from agno.run.base import HISTORY_SKIP_STATUSES
 from agno.run.team import TeamRunOutput
+from agno.session._utils import collect_tool_calls
 from agno.session.summary import SessionSummary
 from agno.utils.log import log_debug, log_warning
 
@@ -286,23 +287,14 @@ class TeamSession:
             skip_roles=["system", "tool"], skip_member_messages=True, skip_statuses=[], last_n_runs=last_n_runs
         )
 
-    def get_tool_calls(self, num_calls: Optional[int] = None) -> List[Dict[str, Any]]:
-        """Returns a list of tool calls from the messages"""
+    def get_tool_calls(self, num_calls: Optional[int] = None, *, tool_name: Optional[str] = None) -> List[Dict[str, Any]]:
+        """Return tool calls from the newest runs first.
 
-        tool_calls = []
-        session_runs = self.runs
-        if session_runs is None:
-            return []
-
-        for run_response in session_runs[::-1]:
-            if run_response and run_response.messages:
-                for message in run_response.messages or []:
-                    if message.tool_calls:
-                        for tool_call in message.tool_calls:
-                            tool_calls.append(tool_call)
-                            if num_calls and len(tool_calls) >= num_calls:
-                                return tool_calls
-        return tool_calls
+        Args:
+            num_calls: Limit the number of matching calls. None returns all matches.
+            tool_name: Match this exact function name. Omit to include all tools.
+        """
+        return collect_tool_calls(self, num_calls, tool_name)
 
     def get_team_history(self, team_id: Optional[str] = None, num_runs: Optional[int] = None) -> List[Tuple[str, str]]:
         """Get team history as structured data (input, response pairs).
