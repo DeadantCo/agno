@@ -59,6 +59,8 @@ class OpenAIResponses(Model):
     temperature: Optional[float] = None
     top_p: Optional[float] = None
     truncation: Optional[Literal["auto", "disabled"]] = None
+    # Reuse a stable key for requests that share a prompt prefix.
+    prompt_cache_key: Optional[str] = None
     user: Optional[str] = None
     service_tier: Optional[ServiceTier] = None
     strict_output: bool = True  # When True, guarantees schema adherence for structured outputs. When False, attempts to follow schema as a guide but may occasionally deviate
@@ -363,6 +365,7 @@ class OpenAIResponses(Model):
             "temperature": self.temperature,
             "top_p": self.top_p,
             "truncation": self.truncation,
+            "prompt_cache_key": self.prompt_cache_key,
             "user": self.user,
             "service_tier": self.service_tier,
             "extra_headers": self.extra_headers,

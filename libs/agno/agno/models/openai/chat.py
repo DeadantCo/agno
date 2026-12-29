@@ -65,6 +65,8 @@ class OpenAIChat(Model):
     seed: Optional[int] = None
     stop: Optional[Union[str, List[str]]] = None
     temperature: Optional[float] = None
+    # Reuse a stable key for requests that share a prompt prefix.
+    prompt_cache_key: Optional[str] = None
     user: Optional[str] = None
     top_p: Optional[float] = None
     service_tier: Optional[ServiceTier] = None  # Defaults to "auto" when not set
@@ -215,6 +217,7 @@ class OpenAIChat(Model):
             "seed": self.seed,
             "stop": self.stop,
             "temperature": self.temperature,
+            "prompt_cache_key": self.prompt_cache_key,
             "user": self.user,
             "top_p": self.top_p,
             "extra_headers": self.extra_headers,
@@ -294,6 +297,7 @@ class OpenAIChat(Model):
                 "stop": self.stop,
                 "temperature": self.temperature,
                 "top_p": self.top_p,
+                "prompt_cache_key": self.prompt_cache_key,
                 "user": self.user,
                 "extra_headers": self.extra_headers,
                 "extra_query": self.extra_query,
