@@ -220,6 +220,7 @@ class Model(ABC):
         Non-retryable errors include:
         - ContextWindowExceededError (fast path after ModelProviderError.classify)
         - Client errors (400, 401, 403, 404, 413, 422) that won't change on retry
+        - Errors caused by a local TypeError (a wrong SDK call, raised before any request is sent)
         - Context window/token limit patterns in error message (defense-in-depth)
 
         Retryable errors include:
@@ -232,6 +233,11 @@ class Model(ABC):
             return False
 
         if error.status_code in ModelProviderError.NON_RETRYABLE_STATUS_CODES:
+            return False
+
+        # A TypeError cause means the SDK call itself was wrong (for example an installed SDK that is
+        # older than the arguments we pass), so it fails the same way on every attempt.
+        if isinstance(error.__cause__, TypeError):
             return False
 
         # Defense-in-depth: catch context window errors even if not pre-classified
@@ -259,6 +265,8 @@ class Model(ABC):
                 # Check if error is non-retryable
                 if not self._is_retryable_error(last_exception):
                     log_error(f"Non-retryable model provider error: {str(e)}")
+                    if last_exception is e:
+                        raise
                     raise last_exception from e
                 if attempt < self.retries:
                     delay = self._get_retry_delay(attempt)
@@ -308,6 +316,8 @@ class Model(ABC):
                 # Check if error is non-retryable
                 if not self._is_retryable_error(last_exception):
                     log_error(f"Non-retryable model provider error: {str(e)}")
+                    if last_exception is e:
+                        raise
                     raise last_exception from e
                 if attempt < self.retries:
                     delay = self._get_retry_delay(attempt)
@@ -359,6 +369,8 @@ class Model(ABC):
                 # Check if error is non-retryable (e.g., context window exceeded, auth errors)
                 if not self._is_retryable_error(last_exception):
                     log_error(f"Non-retryable model provider error: {str(e)}")
+                    if last_exception is e:
+                        raise
                     raise last_exception from e
                 if attempt < self.retries:
                     delay = self._get_retry_delay(attempt)
@@ -413,6 +425,8 @@ class Model(ABC):
                 # Check if error is non-retryable
                 if not self._is_retryable_error(last_exception):
                     log_error(f"Non-retryable model provider error: {str(e)}")
+                    if last_exception is e:
+                        raise
                     raise last_exception from e
                 if attempt < self.retries:
                     delay = self._get_retry_delay(attempt)
