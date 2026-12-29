@@ -298,3 +298,16 @@ class TestFromDictUserFeedbackSchemaPropagation:
         assert req.tool_execution.user_feedback_schema[1].selected_options is None
         assert req.tool_execution.answered is None
         assert req.needs_user_feedback is True
+
+
+# =============================================================================
+# Return type annotations
+# =============================================================================
+
+
+def test_requirement_mutators_have_return_annotations():
+    """confirm/reject/set_external_execution_result must be annotated so mypy --strict accepts calls."""
+    for name in ("confirm", "reject", "set_external_execution_result"):
+        annotations = getattr(RunRequirement, name).__annotations__
+        assert "return" in annotations, f"RunRequirement.{name} has no return annotation"
+        assert annotations["return"] is None, f"RunRequirement.{name} should be annotated -> None"
