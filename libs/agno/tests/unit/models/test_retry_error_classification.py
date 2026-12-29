@@ -543,3 +543,162 @@ async def test_async_stream_guidance_count_preserved_across_plain_retries(model_
         # Entering at the limit (count=1), the guidance error must raise on the 2nd invoke;
         # a reset counter would allow a 3rd invoke instead.
         assert call_count == 2, f"Expected 2 invokes (limit enforced), got {call_count}"
+
+
+# =============================================================================
+# Tests for TypeError causes and cause preservation
+# =============================================================================
+
+
+def _type_error_provider_error() -> ModelProviderError:
+    error = ModelProviderError("Messages.create() got an unexpected keyword argument 'new_param'")
+    error.__cause__ = TypeError("unexpected keyword argument 'new_param'")
+    return error
+
+
+def _bad_request_provider_error() -> ModelProviderError:
+    error = ModelProviderError("invalid request", status_code=400)
+    error.__cause__ = ValueError("the SDK's BadRequestError")
+    return error
+
+
+def test_type_error_cause_is_not_retryable(model):
+    error = _type_error_provider_error()
+    assert error.status_code == 502
+    assert model._is_retryable_error(error) is False
+
+
+def test_bad_gateway_without_type_error_cause_is_still_retryable(model):
+    error = ModelProviderError("Bad gateway", status_code=502)
+    error.__cause__ = ValueError("upstream failure")
+    assert model._is_retryable_error(error) is True
+
+
+def test_sync_type_error_cause_not_retried(model_with_retries):
+    call_count = 0
+
+    def mock_invoke(**kwargs):
+        nonlocal call_count
+        call_count += 1
+        raise _type_error_provider_error()
+
+    with patch.object(model_with_retries, "invoke", side_effect=mock_invoke):
+        with pytest.raises(ModelProviderError) as exc_info:
+            model_with_retries._invoke_with_retry(messages=[])
+
+    assert call_count == 1
+    assert exc_info.value.status_code == 502
+    assert isinstance(exc_info.value.__cause__, TypeError)
+
+
+@pytest.mark.asyncio
+async def test_async_type_error_cause_not_retried(model_with_retries):
+    call_count = 0
+
+    async def mock_ainvoke(**kwargs):
+        nonlocal call_count
+        call_count += 1
+        raise _type_error_provider_error()
+
+    with patch.object(model_with_retries, "ainvoke", side_effect=mock_ainvoke):
+        with pytest.raises(ModelProviderError) as exc_info:
+            await model_with_retries._ainvoke_with_retry(messages=[])
+
+    assert call_count == 1
+    assert isinstance(exc_info.value.__cause__, TypeError)
+
+
+def test_sync_stream_type_error_cause_not_retried(model_with_two_retries):
+    call_count = 0
+
+    def mock_invoke_stream(**kwargs):
+        nonlocal call_count
+        call_count += 1
+        raise _type_error_provider_error()
+        yield  # Make it a generator
+
+    with patch.object(model_with_two_retries, "invoke_stream", side_effect=mock_invoke_stream):
+        with pytest.raises(ModelProviderError) as exc_info:
+            list(model_with_two_retries._invoke_stream_with_retry(messages=[]))
+
+    assert call_count == 1
+    assert isinstance(exc_info.value.__cause__, TypeError)
+
+
+@pytest.mark.asyncio
+async def test_async_stream_type_error_cause_not_retried(model_with_two_retries):
+    call_count = 0
+
+    async def mock_ainvoke_stream(**kwargs):
+        nonlocal call_count
+        call_count += 1
+        raise _type_error_provider_error()
+        yield  # Make it an async generator
+
+    with patch.object(model_with_two_retries, "ainvoke_stream", side_effect=mock_ainvoke_stream):
+        with pytest.raises(ModelProviderError) as exc_info:
+            async for _ in model_with_two_retries._ainvoke_stream_with_retry(messages=[]):
+                pass
+
+    assert call_count == 1
+    assert isinstance(exc_info.value.__cause__, TypeError)
+
+
+def test_sync_non_retryable_error_keeps_sdk_cause(model_with_retries):
+    with patch.object(
+        model_with_retries, "invoke", side_effect=lambda **kw: (_ for _ in ()).throw(_bad_request_provider_error())
+    ):
+        with pytest.raises(ModelProviderError) as exc_info:
+            model_with_retries._invoke_with_retry(messages=[])
+
+    assert exc_info.value.__cause__ is not exc_info.value
+    assert isinstance(exc_info.value.__cause__, ValueError)
+
+
+@pytest.mark.asyncio
+async def test_async_non_retryable_error_keeps_sdk_cause(model_with_retries):
+    async def mock_ainvoke(**kwargs):
+        raise _bad_request_provider_error()
+
+    with patch.object(model_with_retries, "ainvoke", side_effect=mock_ainvoke):
+        with pytest.raises(ModelProviderError) as exc_info:
+            await model_with_retries._ainvoke_with_retry(messages=[])
+
+    assert isinstance(exc_info.value.__cause__, ValueError)
+
+
+def test_sync_stream_non_retryable_error_keeps_sdk_cause(model_with_two_retries):
+    def mock_invoke_stream(**kwargs):
+        raise _bad_request_provider_error()
+        yield  # Make it a generator
+
+    with patch.object(model_with_two_retries, "invoke_stream", side_effect=mock_invoke_stream):
+        with pytest.raises(ModelProviderError) as exc_info:
+            list(model_with_two_retries._invoke_stream_with_retry(messages=[]))
+
+    assert isinstance(exc_info.value.__cause__, ValueError)
+
+
+@pytest.mark.asyncio
+async def test_async_stream_non_retryable_error_keeps_sdk_cause(model_with_two_retries):
+    async def mock_ainvoke_stream(**kwargs):
+        raise _bad_request_provider_error()
+        yield  # Make it an async generator
+
+    with patch.object(model_with_two_retries, "ainvoke_stream", side_effect=mock_ainvoke_stream):
+        with pytest.raises(ModelProviderError) as exc_info:
+            async for _ in model_with_two_retries._ainvoke_stream_with_retry(messages=[]):
+                pass
+
+    assert isinstance(exc_info.value.__cause__, ValueError)
+
+
+def test_reclassified_error_chains_to_original(model_with_retries):
+    original = ModelProviderError("maximum context length exceeded", status_code=502)
+
+    with patch.object(model_with_retries, "invoke", side_effect=original):
+        with pytest.raises(ModelProviderError) as exc_info:
+            model_with_retries._invoke_with_retry(messages=[])
+
+    assert exc_info.value is not original
+    assert exc_info.value.__cause__ is original
