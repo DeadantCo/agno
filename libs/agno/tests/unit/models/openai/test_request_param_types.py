@@ -8,6 +8,8 @@ blocks a caller.
 
 from typing import Any, Literal, Set, get_args, get_origin
 
+import pytest
+
 from agno.models.openai.chat import OpenAIChat
 from agno.models.openai.responses import OpenAIResponses
 from agno.models.openai.types import ReasoningEffort, ReasoningSummary, ServiceTier, Verbosity
@@ -80,3 +82,19 @@ def test_chat_sends_values_the_aliases_do_not_name():
 
     assert params["reasoning_effort"] == "ultra"
     assert params["service_tier"] == "hyperfast"
+
+
+@pytest.mark.parametrize("model_cls", [OpenAIChat, OpenAIResponses])
+def test_prompt_cache_key_is_opt_in(model_cls):
+    assert "prompt_cache_key" not in model_cls(api_key="test-key").get_request_params()
+
+    model = model_cls(api_key="test-key", prompt_cache_key="support-v1")
+    assert model.get_request_params()["prompt_cache_key"] == "support-v1"
+
+
+@pytest.mark.parametrize("model_cls", [OpenAIChat, OpenAIResponses])
+def test_request_params_override_prompt_cache_key(model_cls):
+    model = model_cls(
+        api_key="test-key", prompt_cache_key="support-v1", request_params={"prompt_cache_key": "support-v2"}
+    )
+    assert model.get_request_params()["prompt_cache_key"] == "support-v2"
