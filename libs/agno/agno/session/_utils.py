@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from copy import copy
-from typing import TYPE_CHECKING, Any, Optional, TypeVar, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, TypeVar, Union
 
 if TYPE_CHECKING:
     from agno.run.agent import RunOutput
@@ -14,6 +14,26 @@ if TYPE_CHECKING:
     from agno.session.workflow import WorkflowSession
 
 HistorySessionT = TypeVar("HistorySessionT", "AgentSession", "TeamSession")
+
+
+def collect_tool_calls(
+    session: Union["AgentSession", "TeamSession"], num_calls: Optional[int], tool_name: Optional[str]
+) -> List[Dict[str, Any]]:
+    """Visit newest runs first, retaining the original call order within each run."""
+    calls: List[Dict[str, Any]] = []
+    for run in reversed(session.runs or []):
+        if not run or not run.messages:
+            continue
+        for message in run.messages:
+            for call in message.tool_calls or []:
+                if tool_name is not None:
+                    function = call.get("function")
+                    if not isinstance(function, dict) or function.get("name") != tool_name:
+                        continue
+                calls.append(call)
+                if num_calls and len(calls) >= num_calls:
+                    return calls
+    return calls
 
 
 def resolve_run_index(

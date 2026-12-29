@@ -304,12 +304,12 @@ def get_chat_history_function(agent: Agent, session: AgentSession) -> Callable:
 
 
 def get_tool_call_history_function(agent: Agent, session: AgentSession) -> Callable:
-    def get_tool_call_history(num_calls: int = 3) -> str:
+    def get_tool_call_history(num_calls: Optional[int] = 3, tool_name: Optional[str] = None) -> str:
         """Use this function to get the tools called by the agent in reverse chronological order.
 
         Args:
-            num_calls: The number of tool calls to return.
-                Default: 3
+            num_calls: Maximum number of matching calls to return. Defaults to 3.
+            tool_name: Filter by exact function name before applying the limit.
 
         Returns:
             str: A JSON of a list of dictionaries representing the tool call history.
@@ -320,7 +320,7 @@ def get_tool_call_history_function(agent: Agent, session: AgentSession) -> Calla
         """
         import json
 
-        tool_calls = session.get_tool_calls(num_calls=num_calls)
+        tool_calls = session.get_tool_calls(num_calls=num_calls, tool_name=tool_name)
         if len(tool_calls) == 0:
             return json.dumps([])
         return json.dumps(tool_calls, ensure_ascii=False)
